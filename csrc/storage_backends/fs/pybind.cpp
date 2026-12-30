@@ -7,11 +7,13 @@ namespace py = pybind11;
 
 PYBIND11_MODULE(lmcache_fs, m) {
   py::class_<lmcache::connector::FSConnector>(m, "LMCacheFSClient")
-      .def(py::init<std::string, int, std::string, bool, size_t, int, size_t>(),
+      .def(py::init<std::string, int, std::string, bool, size_t, int, size_t,
+                    std::string>(),
            py::arg("base_path"), py::arg("num_workers"),
            py::arg("relative_tmp_dir") = "", py::arg("use_odirect") = false,
            py::arg("read_ahead_size") = 0, py::arg("num_read_workers") = 0,
-           py::arg("read_max_bytes_in_flight") = 0)
+           py::arg("read_max_bytes_in_flight") = 0,
+           py::arg("checksum") = "none")
       .def("read_budget_bytes",
            &lmcache::connector::FSConnector::read_budget_bytes,
            "Bytes allowed outstanding against the device; 0 when there is "

@@ -32,6 +32,22 @@ def _from_dict(**extra):
     return cfg, warn.call_args_list
 
 
+def test_crc32_disables_shadow_borrowing() -> None:
+    """A borrowed file view would skip the native read and its CRC check."""
+    default, _ = _from_dict()
+    assert default.checksum == "none"
+    assert default.get_borrowed_l1_memory_tags()
+    checked, _ = _from_dict(checksum="crc32")
+    assert checked.checksum == "crc32"
+    assert checked.get_borrowed_l1_memory_tags() == ()
+
+
+@pytest.mark.parametrize("bad", ["crc32c", True, None])
+def test_unknown_checksum_is_rejected(bad: object) -> None:
+    with pytest.raises(ValueError, match="checksum"):
+        _from_dict(checksum=bad)
+
+
 class TestFSNativeCapacityEvictionWarning:
     def test_capacity_without_eviction_warns(self):
         cfg, warnings = _from_dict(max_capacity_gb=4000)

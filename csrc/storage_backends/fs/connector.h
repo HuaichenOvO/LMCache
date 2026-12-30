@@ -57,10 +57,13 @@ class FSConnector : public ConnectorBase<WorkerFSConn> {
   // read_max_bytes_in_flight: bytes kept outstanding, connector-wide.
   //   Zero selects kDefaultReadMaxBytesInFlight when num_read_workers is
   //   positive.
+  // checksum: "none" for raw files or "crc32" for an LMC1 trailer
+  //   checked on every load. Invalid values throw std::invalid_argument.
   FSConnector(std::string base_path, int num_workers,
               std::string relative_tmp_dir = "", bool use_odirect = false,
               size_t read_ahead_size = 0, int num_read_workers = 0,
-              size_t read_max_bytes_in_flight = 0);
+              size_t read_max_bytes_in_flight = 0,
+              std::string checksum = "none");
   ~FSConnector() override;
 
   // The byte budget in force, or 0 when there is no read pool.
@@ -145,6 +148,7 @@ class FSConnector : public ConnectorBase<WorkerFSConn> {
   std::string base_path_;
   std::string relative_tmp_dir_;
   bool use_odirect_;
+  const bool use_crc32_;
   size_t disk_block_size_;
   size_t read_ahead_size_;
 

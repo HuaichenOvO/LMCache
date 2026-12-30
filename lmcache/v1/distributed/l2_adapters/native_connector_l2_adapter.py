@@ -173,6 +173,7 @@ class NativeConnectorL2Adapter(L2AdapterInterface):
         pad_buffers_to_alignment: bool = False,
         store_alignment: int = 0,
         file_path: Callable[[ObjectKey], str] | None = None,
+        object_overhead_bytes: int = 0,
     ) -> None:
         """Initialize the adapter over a native connector client.
 
@@ -197,6 +198,8 @@ class NativeConnectorL2Adapter(L2AdapterInterface):
                 byte boundary. Zero uses the full physical slot.
             file_path: The file that holds a key, for loads into shadow L1
                 views; None if the backend has no files.
+            object_overhead_bytes: Fixed bytes the connector adds to each
+                stored object outside the submitted buffer, for usage accounting.
         """
         super().__init__(max_capacity_bytes=int(max_capacity_gb * (1024**3)))
         self._client = native_client
@@ -205,6 +208,7 @@ class NativeConnectorL2Adapter(L2AdapterInterface):
         self._extra_status: dict[str, Any] = dict(extra_status or {})
         self._pad_buffers_to_alignment = pad_buffers_to_alignment
         self._store_alignment = store_alignment
+        self._object_overhead_bytes = object_overhead_bytes
         self._memory_tags = memory_tags
 
         # 3 distinct cross-platform notifiers for the L2 adapter
@@ -295,10 +299,8 @@ class NativeConnectorL2Adapter(L2AdapterInterface):
             )
             for obj in objects
         ]
-        # Charge the byte count actually submitted to the backend: the
-        # physical (alignment-padded) size when padding is enabled and
-        # present, otherwise the logical size.
-        per_key_sizes = [len(mv) for mv in memviews]
+        # The submitted view already includes any alignment padding.
+        per_key_sizes = [len(mv) + self._object_overhead_bytes for mv in memviews]
 
         # Register pending op BEFORE submit to avoid race
         # with demux thread. The native submit is

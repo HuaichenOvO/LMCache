@@ -12,6 +12,13 @@ I/O queue depth on a single Python thread.
 
 **Optional fields:**
 
+- ``checksum`` (str, default ``"none"``): Set to ``"crc32"`` to append an
+  8-byte trailer and verify it on every load. This costs one CRC32 pass
+  per store and load and disables shadow L1 file borrowing. A bad checksum,
+  wrong length or missing trailer makes that key miss until the file is
+  removed. Start with an empty directory and use the same setting for all
+  writers. The format matches ``fs`` when payload lengths agree. With
+  ``O_DIRECT``, CRC32 covers any slot padding and trailer I/O is buffered.
 - ``num_workers`` (int, default ``4``, > 0): Number of C++ worker threads
   inside the connector.  With ``num_read_workers`` at ``0`` this is also the
   read queue depth against the device, since each worker reads one object
@@ -84,6 +91,9 @@ I/O queue depth on a single Python thread.
 
     # Basic native FS adapter
     --l2-adapter '{"type": "fs_native", "base_path": "/data/lmcache/l2"}'
+
+    # Verify each object on load
+    --l2-adapter '{"type": "fs_native", "base_path": "/data/lmcache/l2", "checksum": "crc32"}'
 
     # Many worker threads for a parallel filesystem (e.g. GPFS, Lustre)
     --l2-adapter '{"type": "fs_native", "base_path": "/data/lmcache/l2", "num_workers": 32}'

@@ -27,6 +27,7 @@ class CommonExtSpec:
     name: str
     sources: list[str]
     include_dirs: list[str]
+    libraries: tuple[str, ...] = ()
 
 
 COMMON_EXTENSIONS: list[CommonExtSpec] = [
@@ -56,6 +57,7 @@ COMMON_EXTENSIONS: list[CommonExtSpec] = [
     ),
     CommonExtSpec(
         name="lmcache_fs",
+        libraries=("z",),
         sources=[
             "csrc/storage_backends/fs/pybind.cpp",
             "csrc/storage_backends/fs/connector.cpp",
@@ -88,6 +90,7 @@ def build_common_cpp(
         cpp_extension.CppExtension(
             "lmcache." + spec.name,
             sources=spec.sources,
+            libraries=list(spec.libraries),
             include_dirs=[str(ROOT_DIR / d) for d in spec.include_dirs],
             extra_compile_args={
                 "cxx": (

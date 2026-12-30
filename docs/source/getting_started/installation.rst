@@ -292,6 +292,9 @@ runtime, see :doc:`compatibility` before installing.
 
             .. tab-item:: From Source
 
+                Building the native filesystem extension requires the zlib development
+                headers and library (version 1.2.9 or newer, e.g. ``zlib1g-dev`` on Ubuntu).
+
                 ``--no-build-isolation`` ensures the kernels are compiled against the same torch
                 already installed in your environment, preventing undefined symbol errors at runtime.
 

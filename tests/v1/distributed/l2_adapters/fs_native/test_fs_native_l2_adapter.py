@@ -5,6 +5,7 @@
 from dataclasses import replace
 from pathlib import Path
 import errno
+import mmap
 import os
 import select
 import time
@@ -18,6 +19,7 @@ from lmcache.v1.distributed.api import ObjectKey
 from lmcache.v1.distributed.internal_api import L2AdapterListener
 from lmcache.v1.distributed.key_codec import encode_fs_filename, encode_storage_key
 from lmcache.v1.distributed.l2_adapters import create_l2_adapter
+from lmcache.v1.distributed.l2_adapters.fs_l2_adapter import FSL2AdapterConfig
 from lmcache.v1.distributed.l2_adapters.fs_native_l2_adapter import (
     FSNativeL2AdapterConfig,
 )
@@ -27,6 +29,7 @@ from lmcache.v1.memory_management import (
     MemoryObjMetadata,
     TensorMemoryObj,
 )
+from lmcache.v1.platform import consume_fd
 
 try:
     # First Party
@@ -425,6 +428,88 @@ def test_delete_tells_missing_key_from_failed_delete(tmp_path: Path) -> None:
         assert blocked_path.exists()
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("num_read_workers", [0, 2])
+@pytest.mark.parametrize("direct", [False, True])
+def test_crc32_isolates_bad_records(
+    tmp_path: Path, num_read_workers: int, direct: bool
+) -> None:
+    """Only the intact record hits, with either worker pool and I/O mode."""
+    size = os.statvfs(tmp_path).f_bsize
+    keys = [_make_key(i) for i in range(6)]
+    names = [encode_storage_key(k) for k in keys]
+    paths = [tmp_path / encode_fs_filename(k) for k in keys]
+    src = memoryview(mmap.mmap(-1, size))
+    src[:] = b"x" * size
+    dst = [memoryview(mmap.mmap(-1, size)) for _ in keys]
+    client = LMCacheFSClient(
+        str(tmp_path),
+        1,
+        use_odirect=direct,
+        read_ahead_size=16,
+        num_read_workers=num_read_workers,
+        checksum="crc32",
+    )
+    tracker = _CompletionTracker(client)
+    try:
+        ok, err, _ = tracker.wait(client.submit_batch_set(names, [src] * len(keys)))
+        assert ok, err
+        raw = paths[0].read_bytes()
+        assert len(raw) == size + 8
+        paths[1].write_bytes(raw[:size] + b"BAD!" + raw[-4:])
+        paths[2].write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        paths[3].write_bytes(raw[:size])
+        paths[4].write_bytes(raw[: size // 2])
+        paths[5].write_bytes(raw + b"x")
+        ok, err, bits = tracker.wait(client.submit_batch_get(names, dst))
+        assert ok, err
+        assert bits == [True, False, False, False, False, False]
+        assert dst[0] == src
+        assert all(path.exists() for path in paths)
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("native_writer", [True, False])
+def test_crc32_interoperates_with_fs(tmp_path: Path, native_writer: bool) -> None:
+    """Both adapters read each other's files and reject same-size corruption."""
+    spec = {"base_path": str(tmp_path), "checksum": "crc32"}
+    native = create_l2_adapter(FSNativeL2AdapterConfig.from_dict(spec))
+    fs = create_l2_adapter(FSL2AdapterConfig.from_dict(spec))
+    writer, reader = (native, fs) if native_writer else (fs, native)
+    key = _make_key(42)
+    path = tmp_path / encode_fs_filename(key)
+    src = _make_memory_obj(256)
+    src.byte_array.cast("B")[:] = bytes(range(256)) * 4
+    dst = _make_memory_obj(256)
+    try:
+        store = writer.submit_store_task([key], [src])
+        assert select.select([writer.get_store_event_fd()], [], [], 5)[0]
+        assert writer.pop_completed_store_tasks()[store].is_successful()
+        assert path.stat().st_size == src.get_size() + 8
+        assert writer.get_usage().total_bytes_used == path.stat().st_size
+
+        load = reader.submit_load_task([key], [dst])
+        assert select.select([reader.get_load_event_fd()], [], [], 5)[0]
+        consume_fd(reader.get_load_event_fd())
+        result = reader.query_load_result(load)
+        assert result is not None and result.test(0)
+        assert bytes(dst.byte_array) == bytes(src.byte_array)
+
+        damaged = bytearray(path.read_bytes())
+        damaged[0] ^= 1
+        path.write_bytes(damaged)
+        load = reader.submit_load_task([key], [dst])
+        assert select.select([reader.get_load_event_fd()], [], [], 5)[0]
+        result = reader.query_load_result(load)
+        assert result is not None and not result.test(0)
+        assert path.read_bytes() == damaged
+        writer.delete([key])
+        assert writer.get_usage().total_bytes_used == 0
+    finally:
+        native.close()
+        fs.close()
 
 
 def test_adapter_drops_key_deleted_by_peer_and_keeps_failed_delete(
