@@ -56,6 +56,10 @@ ENV TORCH_CUDA_ARCH_LIST=${torch_cuda_arch_list}
 FROM base AS image-build
 
 # install build dependencies
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY ./requirements/build.txt build.txt
 
 # Max jobs used by Ninja to build extensions

@@ -292,8 +292,24 @@ runtime, see :doc:`compatibility` before installing.
 
             .. tab-item:: From Source
 
-                Building the native filesystem extension requires the zlib development
-                headers and library (version 1.2.9 or newer, e.g. ``zlib1g-dev`` on Ubuntu).
+                Server builds compile the native filesystem extension even with
+                ``NO_GPU_EXT=1`` or CRC checking disabled. Install the zlib headers
+                and library (1.2.9 or newer) before building.
+
+                .. code-block:: bash
+
+                    # Ubuntu and Debian
+                    sudo apt-get update
+                    sudo apt-get install -y zlib1g-dev
+
+                    # RHEL, Rocky Linux and AlmaLinux
+                    sudo dnf install -y zlib-devel
+
+                Linux server wheels use the system ``libz.so.1`` and require
+                ``crc32_z`` from zlib 1.2.9 or newer. In a separate runtime image,
+                install ``zlib1g`` on Ubuntu or Debian, or ``zlib`` on RHEL and
+                compatible distributions. The client-only wheel and builds with
+                ``NO_NATIVE_EXT=1`` omit this extension.
 
                 ``--no-build-isolation`` ensures the kernels are compiled against the same torch
                 already installed in your environment, preventing undefined symbol errors at runtime.

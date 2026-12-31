@@ -21,6 +21,8 @@ on:
             - "release-**"
         paths:
             - 'setup.py'
+            - 'setup_extensions/common_cpp.py'
+            - '.github/scripts/check_fs_wheel.py'
             - 'pyproject.toml'
             - 'MANIFEST.in'
             - 'csrc/**'
@@ -88,6 +90,9 @@ jobs:
               run: |
                 rm -rf dist/
 
+            - name: Install native filesystem build dependencies
+              run: sudo apt-get update -qq && sudo apt-get install -y zlib1g-dev
+
             - name: Build CPU-only wheel (common C++ extensions, no GPU backend)
               # --skip-dependency-check: the pre-installed CPU torch may not
               # match pyproject.toml's exact build-system pin, but is ABI-
@@ -139,7 +144,7 @@ jobs:
                 assert hasattr(native, 'TransferDirection')
                 "
                 python -c "import lmcache.lmcache_redis"
-                python -c "import lmcache.lmcache_fs"
+                python -I "${GITHUB_WORKSPACE}/.github/scripts/check_fs_wheel.py" --check-elf-linkage
                 # On CPU, lmcache.device_ops is the resolved torch baseline.
                 python -c "
                 import lmcache
@@ -278,9 +283,9 @@ jobs:
                 import lmcache.lmcache_native as native
                 assert hasattr(native, 'TransferDirection')
                 import lmcache.lmcache_redis
-                import lmcache.lmcache_fs
                 from lmcache.v1.distributed._rust_core import ObjectKeyIdentity
                 "
+                venv-macos-cpu/bin/python -I "${GITHUB_WORKSPACE}/.github/scripts/check_fs_wheel.py"
                 venv-macos-cpu/bin/python -I -m pytest --import-mode=importlib -q \
                   "${GITHUB_WORKSPACE}/tests/v1/distributed/rust_core_contract"
                 venv-macos-cpu/bin/lmcache server --help

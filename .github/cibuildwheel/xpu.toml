@@ -29,7 +29,10 @@ environment-pass = [
     "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_LMCACHE",
 ]
 # Retargets the copied torch build pin and writes PIP_CONSTRAINT's file.
-before-all = "bash {project}/.github/scripts/cibw_xpu_before_all.sh {project}"
+before-all = """
+bash {project}/.github/scripts/install_zlib_dev.sh &&
+bash {project}/.github/scripts/cibw_xpu_before_all.sh {project}
+"""
 # The builder image keeps DPC++ off PATH. Append it: cibuildwheel's build
 # Python must stay first. PIP_CONSTRAINT is the file before-all writes into
 # cibuildwheel's /project copy; it also pins torch in each test venv.
@@ -40,7 +43,7 @@ environment = { BUILD_WITH_SYCL = "1", MAX_JOBS = "$(nproc)", PATH = "$PATH:/opt
 test-command = [
     "python {project}/.github/scripts/assert_native_ops.py lmcache.xpu_ops",
     "python {project}/.github/scripts/assert_native_ops.py lmcache.lmcache_native",
-    "python {project}/.github/scripts/assert_native_ops.py lmcache.lmcache_fs",
+    "python -I {project}/.github/scripts/check_fs_wheel.py --check-elf-linkage",
     "python {project}/.github/scripts/assert_native_ops.py lmcache.lmcache_redis",
 ]
 

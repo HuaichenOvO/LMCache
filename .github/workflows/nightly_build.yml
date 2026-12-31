@@ -76,7 +76,9 @@ jobs:
       - name: Build cu13.0 nightly wheel
         env:
           CIBW_BUILD: cp3*-manylinux_${{ matrix.cibw_arch }}
-          CIBW_TEST_COMMAND: "python {project}/.github/scripts/assert_native_ops.py"
+          CIBW_TEST_COMMAND: >-
+            python {project}/.github/scripts/assert_native_ops.py &&
+            python -I {project}/.github/scripts/check_fs_wheel.py --check-elf-linkage
         run: |
           python -m cibuildwheel --output-dir dist/cu130
 

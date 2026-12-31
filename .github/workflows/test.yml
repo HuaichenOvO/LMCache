@@ -110,6 +110,7 @@ jobs:
               - '.github/workflows/test.yml'
             lmcache:
               - '**.py'
+              - 'csrc/storage_backends/fs/**'
               - '.github/deprecated-modules.toml'
               - 'pyproject.toml'
               - 'requirements/**.txt'
@@ -177,9 +178,9 @@ jobs:
             **/pyproject.toml
             **/requirements/*.txt
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg and zlib development files
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg zlib1g-dev
 
       - name: Setup Node.js for frontend regressions
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -193,6 +194,9 @@ jobs:
           python -m pip install -r requirements/test.txt
           python -m pip install -r requirements/common.txt
           NO_GPU_EXT=1 python -m pip install -e . --no-build-isolation
+
+      - name: Verify native FS loading and CRC32 before pytest can skip missing extensions
+        run: python -I .github/scripts/check_fs_wheel.py
 
       - name: "CPU only unit tests"
         env:

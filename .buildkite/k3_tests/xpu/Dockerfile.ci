@@ -5,7 +5,7 @@ USER root
 COPY .buildkite/k3_tests/xpu/install_xpu_dpcpp_compiler.sh /tmp/install_xpu_dpcpp_compiler.sh
 
 RUN apt-get update -qq -o Acquire::Retries=3 \
-    && apt-get install -y --no-install-recommends jq \
+    && apt-get install -y --no-install-recommends jq zlib1g-dev \
     && PYTHON="$(command -v python3)" bash /tmp/install_xpu_dpcpp_compiler.sh \
     && python3 -m pip install uv \
     && jq --version

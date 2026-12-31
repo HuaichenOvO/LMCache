@@ -14,7 +14,7 @@ RUN echo 'tzdata tzdata/Areas select America' | debconf-set-selections \
     && apt-get update -y -o Acquire::Retries=3 \
     && apt-get install -y -o Acquire::Retries=3 --no-install-recommends \
         ccache software-properties-common git curl sudo jq lsof \
-        python3 python3-dev python3-venv python3-pip tzdata libxcb1-dev \
+        python3 python3-dev python3-venv python3-pip tzdata libxcb1-dev zlib1g-dev \
         libnuma1 ffmpeg \
         libcudart12 \
     && ldconfig \

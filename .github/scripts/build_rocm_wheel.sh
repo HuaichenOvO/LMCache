@@ -29,7 +29,7 @@ apt-get update -q
 # it to >= 0.14.5). It is installed from PyPI below so both tools come from the
 # same index and move together.
 apt-get install -y -q --no-install-recommends \
-    software-properties-common curl ca-certificates git
+    software-properties-common curl ca-certificates git zlib1g-dev
 add-apt-repository -y ppa:deadsnakes/ppa
 apt-get update -q
 # Match the upstream vllm/vllm-openai-rocm interpreter (cp312).
