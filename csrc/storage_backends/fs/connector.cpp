@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "connector.h"
+#include <array>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -47,6 +48,55 @@ static size_t read_all(int fd, void* buf, size_t len) {
   return total;
 }
 
+// Match the Python fs adapter's LMC1 magic and little-endian IEEE CRC32.
+using Trailer = std::array<unsigned char, 8>;
+
+// Reflected IEEE polynomial (RFC 1952, section 8). All workers share the
+// immutable table, so the first concurrent reads need no initialization.
+static constexpr std::array<uint32_t, 256> make_crc32_table() {
+  std::array<uint32_t, 256> table{};
+  for (uint32_t i = 0; i < table.size(); ++i) {
+    uint32_t entry = i;
+    for (int bit = 0; bit < 8; ++bit) {
+      entry = (entry >> 1) ^ ((entry & 1) ? 0xEDB88320u : 0u);
+    }
+    table[i] = entry;
+  }
+  return table;
+}
+
+static Trailer crc32_trailer(const void* data, size_t len) {
+  static constexpr auto table = make_crc32_table();
+  const auto* bytes = static_cast<const unsigned char*>(data);
+  uint32_t crc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < len; ++i) {
+    crc = table[(crc ^ bytes[i]) & 0xFFu] ^ (crc >> 8);
+  }
+  crc ^= 0xFFFFFFFFu;
+  return {'L',
+          'M',
+          'C',
+          '1',
+          static_cast<uint8_t>(crc),
+          static_cast<uint8_t>(crc >> 8),
+          static_cast<uint8_t>(crc >> 16),
+          static_cast<uint8_t>(crc >> 24)};
+}
+
+// The trailer is unaligned. Keep the same open file across a concurrent
+// rename rather than reopening the path for buffered I/O.
+static void prepare_trailer_io(int fd, bool direct) {
+#ifdef O_DIRECT
+  if (direct) {
+    int flags = ::fcntl(fd, F_GETFL);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags & ~O_DIRECT) < 0) {
+      throw std::runtime_error("cannot disable O_DIRECT for CRC32 trailer: " +
+                               std::string(strerror(errno)));
+    }
+  }
+#endif
+}
+
 static bool try_enable_odirect(int& flags, const void* buf, size_t len,
                                size_t disk_block_size) {
 #ifdef O_DIRECT
@@ -84,15 +134,19 @@ static size_t effective_read_budget(int num_read_workers, size_t budget) {
 FSConnector::FSConnector(std::string base_path, int num_workers,
                          std::string relative_tmp_dir, bool use_odirect,
                          size_t read_ahead_size, int num_read_workers,
-                         size_t read_max_bytes_in_flight)
+                         size_t read_max_bytes_in_flight, std::string checksum)
     : ConnectorBase(num_workers),
       base_path_(std::move(base_path)),
       relative_tmp_dir_(std::move(relative_tmp_dir)),
       use_odirect_(use_odirect),
+      use_crc32_(checksum == "crc32"),
       disk_block_size_(0),
       read_ahead_size_(read_ahead_size),
       read_max_bytes_in_flight_(
           effective_read_budget(num_read_workers, read_max_bytes_in_flight)) {
+  if (!use_crc32_ && checksum != "none") {
+    throw std::invalid_argument("checksum must be 'none' or 'crc32'");
+  }
   if (num_read_workers < 0) {
     throw std::runtime_error("num_read_workers must be >= 0");
   }
@@ -181,6 +235,15 @@ void FSConnector::do_single_get(WorkerFSConn& conn, const std::string& key,
                                ": expected " + std::to_string(len) + ", got " +
                                std::to_string(n));
     }
+    if (use_crc32_) {
+      prepare_trailer_io(fd, do_odirect);
+      Trailer trailer;
+      unsigned char extra;
+      if (read_all(fd, trailer.data(), trailer.size()) != trailer.size() ||
+          read_all(fd, &extra, 1) != 0 || trailer != crc32_trailer(buf, len)) {
+        throw std::runtime_error("CRC32 trailer or checksum mismatch");
+      }
+    }
   } catch (...) {
     ::close(fd);
     throw;
@@ -209,9 +272,8 @@ void FSConnector::do_single_set(WorkerFSConn& conn, const std::string& key,
   }
 
   int flags = O_CREAT | O_WRONLY | O_TRUNC;
-  if (conn.use_odirect) {
-    try_enable_odirect(flags, buf, len, conn.disk_block_size);
-  }
+  bool do_odirect = conn.use_odirect &&
+                    try_enable_odirect(flags, buf, len, conn.disk_block_size);
 
   int fd = ::open(tmp_path.c_str(), flags, 0644);
   if (fd < 0) {
@@ -221,6 +283,11 @@ void FSConnector::do_single_set(WorkerFSConn& conn, const std::string& key,
 
   try {
     write_all(fd, buf, len);
+    if (use_crc32_) {
+      prepare_trailer_io(fd, do_odirect);
+      auto trailer = crc32_trailer(buf, len);
+      write_all(fd, trailer.data(), trailer.size());
+    }
   } catch (...) {
     ::close(fd);
     // Clean up temp file on failure

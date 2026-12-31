@@ -104,6 +104,7 @@ class FSNativeL2AdapterConfig(L2AdapterConfigBase):
     - num_workers: C++ worker threads for I/O (default 4).
     - relative_tmp_dir: relative sub-dir for temp files.
     - use_odirect: bypass page cache via O_DIRECT.
+    - checksum: "none" (default) or "crc32" to verify each load.
     - num_read_workers: threads that run lookups and reads, and so the
       maximum reads in flight (default 256).  0 keeps the legacy path,
       where both run on the worker threads and the read depth against the
@@ -132,13 +133,18 @@ class FSNativeL2AdapterConfig(L2AdapterConfigBase):
         max_capacity_gb: float = 0,
         num_read_workers: int = DEFAULT_NUM_READ_WORKERS,
         read_max_bytes_in_flight: int = 0,
+        checksum: str = "none",
     ):
         """Build the config; see the class docstring for each field.
 
         Raises:
             ValueError: If ``num_read_workers`` or
-                ``read_max_bytes_in_flight`` is not a non-negative integer.
+                ``read_max_bytes_in_flight`` is not a non-negative integer,
+                or if ``checksum`` is unsupported.
         """
+        if checksum not in ("none", "crc32"):
+            raise ValueError(f"checksum must be 'none' or 'crc32', got {checksum!r}")
+        self.checksum = checksum
         self.base_path = base_path
         self.num_workers = num_workers
         self.relative_tmp_dir = relative_tmp_dir
@@ -204,12 +210,12 @@ class FSNativeL2AdapterConfig(L2AdapterConfigBase):
             max_capacity_gb=float(max_capacity_gb),
             num_read_workers=d.get("num_read_workers", DEFAULT_NUM_READ_WORKERS),
             read_max_bytes_in_flight=d.get("read_max_bytes_in_flight", 0),
+            checksum=d.get("checksum", "none"),
         )
 
     def get_borrowed_l1_memory_tags(self) -> tuple[MemoryTags, ...]:
-        """Return the STORAGE shadow; none with a serde, whose files are not
-        the raw bytes a view stands for."""
-        if self.serde_config is not None:
+        """Offer a STORAGE shadow only when loads need no decoding or verification."""
+        if self.serde_config is not None or self.checksum != "none":
             return ()
         return (MemoryTags(MemorySegment.STORAGE, MemoryResidency.SHADOW),)
 
@@ -241,6 +247,8 @@ class FSNativeL2AdapterConfig(L2AdapterConfigBase):
             "sub-dir for temp files (default empty)\n"
             "- use_odirect (bool): bypass page cache "
             "via O_DIRECT (default false)\n"
+            "- checksum (str): 'none' (default) or 'crc32' to append an "
+            "8-byte trailer and verify each load\n"
             "- num_read_workers (int): threads dedicated to "
             "reads, decoupling device queue depth from "
             "num_workers (default 256, 0 = legacy path)\n"
@@ -289,6 +297,7 @@ def _create_fs_native_l2_adapter(
         config.read_ahead_size or 0,
         config.num_read_workers,
         config.read_max_bytes_in_flight,
+        config.checksum,
     )
     if config.use_odirect and l1_memory_desc is not None:
         _warn_odirect_l1_misalignment(
@@ -318,8 +327,10 @@ def _create_fs_native_l2_adapter(
         max_capacity_gb=config.max_capacity_gb,
         type_name="FSNativeL2Adapter",
         pad_buffers_to_alignment=config.use_odirect,
+        object_overhead_bytes=8 if config.checksum == "crc32" else 0,
         extra_status={
             "base_path": config.base_path,
+            "checksum": config.checksum,
             "use_odirect": config.use_odirect,
             "num_workers": config.num_workers,
             "read_ahead_size": config.read_ahead_size,
@@ -327,7 +338,7 @@ def _create_fs_native_l2_adapter(
             "read_max_bytes_in_flight": effective_read_budget,
             "pad_buffers_to_alignment": config.use_odirect,
         },
-        file_path=file_path,
+        file_path=file_path if config.checksum == "none" else None,
     )
 
 
